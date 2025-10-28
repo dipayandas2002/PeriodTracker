@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Period Tracker</title>
+
+  <!-- Tailwind -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    body {
+      background: radial-gradient(circle at top left, #1a1a1a, #0d0d0d);
+      color: white;
+      font-family: "Poppins", sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: start;
+      padding: 2rem;
+      gap: 2rem;
+    }
+    .glass {
+      background: rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(15px);
+      border-radius: 1.5rem;
+      box-shadow: 0 4px 30px rgba(0, 0, 0, 0.2);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+    }
+  </style>
+</head>
+<body>
+  <h1 class="text-3xl font-semibold mb-2">🌸 Period Tracker</h1>
+
+  <div class="flex flex-wrap gap-6 justify-center">
+    <!-- Add New Period -->
+    <div class="glass p-6 w-80 text-center">
+      <h2 class="text-lg font-semibold mb-3">Add Today’s Period</h2>
+      <button id="addTodayBtn" class="w-full bg-pink-500 text-white py-2 rounded-lg hover:bg-pink-600 transition">
+        ➕ Add Period (Today)
+      </button>
+    </div>
+
+    <!-- Last 10 Dates -->
+    <div class="glass p-6 w-80">
+      <h2 class="text-lg font-semibold mb-3">Last 10 Period Dates</h2>
+      <ul id="lastDates" class="space-y-1 text-sm text-gray-200"></ul>
+    </div>
+  </div>
+
+  <div class="flex flex-wrap gap-6 justify-center">
+    <!-- Days Since Last Period -->
+    <div class="glass p-6 w-80 text-center">
+      <h2 class="text-lg font-semibold mb-2">Days Since Last Period</h2>
+      <p id="daysSince" class="text-3xl font-bold text-pink-400">--</p>
+    </div>
+
+    <!-- Next Estimated Period -->
+    <div class="glass p-6 w-80 text-center">
+      <h2 class="text-lg font-semibold mb-2">Next Estimated Period</h2>
+      <p id="nextEstimate" class="text-2xl font-bold text-emerald-400">--</p>
+      <p id="avgCycle" class="text-xs text-gray-300 mt-2">Avg Cycle: -- days</p>
+    </div>
+  </div>
+
+  <!-- Firebase -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-app.js";
+    import { getDatabase, ref, get, update, onValue } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-database.js";
+
+    // ---- Firebase Config ----
+    const firebaseConfig = {
+      apiKey: "AIzaSyAsStgGUdvG2ol_PThdSvq_gwqj9PNGtfI",
+      authDomain: "esp32ddas-default.firebaseapp.com",
+      databaseURL: "https://esp32ddas-default-rtdb.firebaseio.com/",
+      projectId: "esp32ddas-default",
+      storageBucket: "esp32ddas-default.appspot.com",
+      messagingSenderId: "XXXXXXXXXXXX",
+      appId: "1:XXXXXXXXXXXX:web:XXXXXXXXXXXX"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+    const periodsRef = ref(db, "Periods");
+
+    // Convert JS date to dd/mm/yyyy
+    function formatDate(date) {
+      const d = new Date(date);
+      const day = String(d.getDate()).padStart(2, '0');
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const year = d.getFullYear();
+      return `${day}/${month}/${year}`;
+    }
+
+    // Convert from dd/mm/yyyy → Date object
+    function parseDate(str) {
+      const [day, month, year] = str.split("/").map(Number);
+      return new Date(year, month - 1, day);
+    }
+
+    // ---- Add Today's Date ----
+    document.getElementById("addTodayBtn").addEventListener("click", async () => {
+      const today = formatDate(new Date());
+
+      try {
+        const snapshot = await get(periodsRef);
+        const data = snapshot.val() || {};
+
+        // Avoid duplicate if same date already added
+        if (Object.values(data).includes(today)) {
+          alert("Today's date already recorded!");
+          return;
+        }
+
+        const newKey = `Date${Object.keys(data).length + 1}`;
+        await update(periodsRef, { [newKey]: today });
+        alert("Today's date added successfully!");
+      } catch (err) {
+        console.error(err);
+      }
+    });
+
+    // ---- Real-time UI Update ----
+    onValue(periodsRef, (snapshot) => {
+      const data = snapshot.val();
+      if (!data) return;
+
+      const dates = Object.values(data)
+        .map(d => parseDate(d))
+        .sort((a, b) => b - a);
+
+      // Days since last period
+      const lastDate = dates[0];
+      const today = new Date();
+      const diffDays = Math.floor((today - lastDate) / (1000 * 60 * 60 * 24));
+      document.getElementById("daysSince").innerText = `${diffDays}`;
+
+      // Show last 10 period dates
+      const last10 = dates.slice(0, 10);
+      const list = document.getElementById("lastDates");
+      list.innerHTML = last10.map(d => `<li>${formatDate(d)}</li>`).join('');
+
+      // ---- Calculate Average Interval ----
+      const intervals = [];
+      for (let i = 0; i < dates.length - 1; i++) {
+        const diff = Math.round((dates[i] - dates[i + 1]) / (1000 * 60 * 60 * 24));
+        if (diff > 0) intervals.push(diff);
+      }
+
+      let avgCycle = 28; // default
+      if (intervals.length > 0) {
+        avgCycle = Math.round(intervals.reduce((a, b) => a + b, 0) / intervals.length);
+      }
+      document.getElementById("avgCycle").innerText = `Avg Cycle: ${avgCycle} days`;
+
+      // ---- Predict Next Period ----
+      const nextDate = new Date(lastDate);
+      nextDate.setDate(nextDate.getDate() + avgCycle);
+      document.getElementById("nextEstimate").innerText = formatDate(nextDate);
+    });
+  </script>
+</body>
+</html>
